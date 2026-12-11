@@ -1,0 +1,110 @@
+# Example layout for `python -m trackerqc assign examples/layout.example.toml`.
+# One made-up gate slot, two walls, one column per wall of two stacked channels (LOWER then UPPER).
+
+[project]
+name = "Example slot embeds"
+
+[paths]
+families = "families.example.toml"
+out_dir = "out/fitup"
+
+[tolerances]
+anchor_pos_mm = 3.0          # installed anchor position limit
+perp_mm = 3.0                # rod lean allowed at the connection
+guide_shift_mm = 2.0         # 2nd-stage part position budget
+default_guide_shift_mm = 0.0
+splice_mode = "custom_plate" # or "standard_plate" (bolt-play chain; needs surveyed splice holes)
+splice_joint_play_mm = 1.6
+nominal_end_gap_mm = 0.0
+max_end_gap_mm = 20.0
+min_field_margin_mm = 2.0
+
+[labels]
+anchor_tol = "anchor position limit"
+anchor_tol_short = "Tol"
+
+[report]
+reference_preset = "round_35"
+reference_label = "35 mm hole"
+design_preset = "round_46"
+design_label = "46 mm hole"
+
+[slot_frame]
+origin_offset_x_mm = 0.0
+origin_offset_y_mm = 0.0
+origin_offset_z_mm = 0.0
+origin_note = "slot centre at the sill"
+
+# Piece axes in the slot frame (looking downstream: +X right, +Y downstream, +Z up).
+[axes]
+US = { x = "-X", y = "+Z", z = "+Y" }    # channel on the upstream face, rods pointing downstream
+SILLX = { x = "-Y", y = "+X", z = "+Z" }
+
+[hole_presets.round_46]
+shape = "round"
+rod_dia_mm = 25.4
+width_mm = 46.0
+length_mm = 46.0
+washer_od_mm = 76.0
+source = "example"
+
+[hole_presets.round_35]
+shape = "round"
+rod_dia_mm = 25.4
+width_mm = 34.9
+length_mm = 34.9
+washer_od_mm = 63.5
+source = "example"
+
+[hole_presets.slot_46x71]
+shape = "slot"
+slot_axis = "Y"
+rod_dia_mm = 25.4
+width_mm = 46.0
+length_mm = 71.4
+washer_od_mm = 76.0
+source = "example"
+
+[hole_presets.slot_59x97]
+shape = "slot"
+slot_axis = "Y"
+rod_dia_mm = 38.1
+width_mm = 58.7
+length_mm = 96.8
+washer_od_mm = 89.0
+source = "example"
+
+[hole_presets.round_59_assumed]
+shape = "round"
+rod_dia_mm = 38.1
+width_mm = 58.7
+length_mm = 58.7
+washer_od_mm = 89.0
+source = "example: assumed size, flagged for review"
+assumption = true
+
+[pools.LOWER]
+part = "EX-101"
+req = 2
+length_mm = 3000.0
+allow_flip = false
+
+[pools.UPPER]
+part = "EX-102"
+req = 2
+length_mm = 2000.0
+allow_flip = false
+
+[slot_groups.G]
+slots = ["S1"]
+walls = ["Left", "Right"]
+priority = 1.0
+
+[[slot_groups.G.columns]]
+name = "US"
+axes = "US"
+connection_z_mm = 200.0
+tiers = [
+    { tier = 1, family = "LOWER", el_bot = 100.000, el_top = 103.000, hole_preset = "round_46" },
+    { tier = 2, family = "UPPER", el_bot = 103.000, el_top = 105.000, hole_preset = "round_46" },
+]

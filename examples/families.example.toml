@@ -1,0 +1,62 @@
+# Example families config for `python -m trackerqc embeds examples/families.example.toml`.
+# Made-up parts. Copy this file next to your own survey data and edit it; keep site configs out of this repo.
+
+[paths]
+data_dir = "data"            # survey point files, one per piece (relative to this file, or an absolute path)
+out_dir = "out/embeds"       # reports
+out_name = "embeds_check"    # name of the all-family workbook / PDF
+
+[drawing]
+# Default drawing reference for a family; {page} and {sheet} come from the family. A family can set dwg = "..." instead.
+ref_template = "Fabrication drawing EX-100 sheet {sheet}"
+
+[survey]
+length_offset = 3.0          # far-end length shot taken with the target against the end face: true length = Y - 3.0
+anchor_zmin = 5.0            # anchor shots: anchor_zmin < Z <= anchor_zmax off the face (Z = 0)
+anchor_zmax = 100.0
+splice_zmax = -3.0           # shots below this Z (back of the web) are splice holes
+splice_label = "hole"        # ... as are shots whose label contains this text
+match_radius = 60.0          # a shot further than this from every drawing hole is ignored
+
+[tolerances]
+length_minus = 0.0
+length_plus = 3.0
+length_text = "-0/+3"
+hole_position = 0.5          # 2D hole position limit (mm); colour band black <= this
+red_band = 3.0               # colour band red > this
+drawing_length = [[4000.0, 6.0], [8000.0, 8.0]]   # optional general length tolerance by length: [[max L, +-tol], ...]
+
+[text]
+title = "Example anchor channels"
+survey = "laser tracker survey"
+len_source = "Example project tolerance table, item 1"
+len_source_short = "item 1"
+offset_name = "target"
+
+[families.LOWER]
+title = "Lower channel"
+parts = "EX-101"
+req = 2
+sheet = "1"
+folder = "lower"
+glob = "*.txt"
+length = 3000.0
+width = 300.0
+xs = [-80.0, 80.0]
+ys = [250.0, 750.0, 1250.0, 1750.0, 2250.0, 2750.0]
+splice = [[-57.0, 2968.0], [57.0, 2968.0]]
+note = "12 holes, 160 apart, Y = 250 + 500n; splice holes at the top end."
+
+[families.UPPER]
+title = "Upper channel"
+parts = "EX-102"
+req = 2
+sheet = "2"
+folder = "upper"
+glob = "*.txt"
+length = 2000.0
+width = 300.0
+xs = [-80.0, 80.0]
+ys = [300.0, 800.0, 1300.0, 1800.0]
+splice = [[-57.0, 32.0], [57.0, 32.0]]
+note = "8 holes, 160 apart, Y = 300 + 500n (not symmetric end for end); splice holes at the bottom end."

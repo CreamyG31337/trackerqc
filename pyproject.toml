@@ -1,0 +1,32 @@
+[project]
+name = "trackerqc"
+version = "0.1.0"
+description = "Laser-tracker QC of fabricated embed channels (hole position, length) and fit-up / field set-out planning"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "sheetwrap",       # sibling repo ../sheetwrap (Excel writer)
+    "numpy>=1.24",
+    "scipy",
+    "matplotlib",
+    "openpyxl",
+]
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "Lance Colton" }]
+
+[project.optional-dependencies]
+dev = ["pytest", "pymupdf"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["trackerqc"]
+
+[tool.uv.sources]
+sheetwrap = { path = "../sheetwrap", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

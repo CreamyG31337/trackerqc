@@ -1,0 +1,16 @@
+﻿# data and outputs (configs and survey files belong with the project data, not here)
+out/
+data/
+*.png
+*.pdf
+*.xlsx
+*.html
+# python
+__pycache__/
+.venv/
+*.egg-info/
+.pytest_cache/
+# local notes / tools
+CLAUDE.local.md
+.claude/settings.local.json
+graphify-out/
