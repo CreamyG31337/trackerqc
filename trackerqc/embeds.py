@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 from datetime import datetime
 import math
+import os
 import re
 import sys
 import tomllib
@@ -101,8 +102,9 @@ def configure(cfg: dict, base: Path | None = None) -> None:
     global LEN_MINUS, LEN_PLUS, LEN_TXT, BAND_BLACK, BAND_RED, DWG_LEN_TOL, OUT_NAME, TEXT, TOL_TABLE
     base = base or Path(".")
     paths = cfg.get("paths", {})
-    DATA = (base / paths.get("data_dir", ".")).resolve() if "data_dir" in paths else base
-    OUT = (base / paths.get("out_dir", "out")).resolve()
+    # os.path.abspath keeps mapped drive letters (Path.resolve would expand them to their network / cloud path)
+    DATA = Path(os.path.abspath(base / paths["data_dir"])) if "data_dir" in paths else base
+    OUT = Path(os.path.abspath(base / paths.get("out_dir", "out")))
     OUT_NAME = paths.get("out_name", "embeds_check")
     DWG = cfg.get("drawing", {}).get("ref_template", "{dwg}")
     sv = cfg.get("survey", {})
@@ -1111,7 +1113,7 @@ def cli(argv: list[str]) -> int:
         return 2
     load_config(args[0])
     if out:
-        OUT = Path(out).resolve()
+        OUT = Path(os.path.abspath(out))
     fams = args[1:] or list(FAMILIES)
     unknown = [f for f in fams if f not in FAMILIES]
     if unknown:

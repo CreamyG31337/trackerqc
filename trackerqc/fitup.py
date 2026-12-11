@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import os
 import sys
 import textwrap
 import tomllib
@@ -407,7 +408,7 @@ def load_layout(path: str | Path) -> dict[str, Any]:
 
 def _layout_path(cfg: dict[str, Any], key: str, default: str | None = None) -> Path | None:
     p = cfg.get("paths", {}).get(key, default)
-    return None if p is None else (Path(cfg.get("_base", ".")) / p).resolve()
+    return None if p is None else Path(os.path.abspath(Path(cfg.get("_base", ".")) / p))
 
 
 def load_surveyed_pieces(cfg: dict[str, Any], families: list[str] | None = None) -> dict[str, list[dict[str, Any]]]:
