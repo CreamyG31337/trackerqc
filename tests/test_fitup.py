@@ -7,6 +7,7 @@ import shutil
 import tomllib
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from trackerqc import fitup as ft
@@ -125,12 +126,34 @@ def test_piece_field_rows_targets():
     assert rows["H2+X"]["Note"] == "not surveyed"
     assert rows["Top end (CL)"][ft.SLOT_COLS[2]] == -1.0
     assert rows["Bottom end (CL)"][ft.SLOT_COLS[2]] == 2.0
-    assert (h1["Design X (mm)"], h1["Design Y (mm)"]) == (80.0, 300.0)
-    assert (h1["Target X (mm)"], h1["Target Y (mm)"]) == (81.5, 300.0)
+    assert (h1["Piece design X (mm)"], h1["Piece design Y (mm)"]) == (80.0, 300.0)
+    assert (h1["Piece target X (mm)"], h1["Piece target Y (mm)"]) == (81.5, 300.0)
+    assert h1["Design X (mm)"] == "" and h1["Target X (mm)"] == ""        # no design position given
     b = rows["Bottom end (CL)"]
-    assert (b["Target X (mm)"], b["Target Y (mm)"]) == (0.5, 2.0)
+    assert (b["Piece target X (mm)"], b["Piece target Y (mm)"]) == (0.5, 2.0)
     rf = {r["Feature"]: r for r in ft.piece_field_rows(dict(pc, flipped=True), (-0.5, -2.0), m, 1000.0)}
-    assert (rf["H1+X"]["Design Y (mm)"], rf["H1+X"]["Target X (mm)"], rf["H1+X"]["Target Y (mm)"]) == (300.0, 81.5, 300.0)
+    assert (rf["H1+X"]["Piece design Y (mm)"], rf["H1+X"]["Piece target X (mm)"],
+            rf["H1+X"]["Piece target Y (mm)"]) == (300.0, 81.5, 300.0)
+
+
+def test_piece_field_rows_slot_coordinates():
+    """Coordinates from the slot origin: design position of the piece's bottom end + rotated piece offsets."""
+    pc = {"raw": {"holes": [{"id": "H1+X", "yn": 300.0, "xn": 80.0, "dx": 1.0, "dy": -2.0, "missing": False},
+                            {"id": "H2+X", "yn": 700.0, "xn": 80.0, "missing": True}],
+                  "splice": []},
+          "flipped": False, "end_bot": 0.0, "end_top": None}
+    m = ft.resolve_axes(_cfg(), "US", "Left")          # piece +X = left, +Y = up, rods downstream
+    origin = np.array([2500.0, -550.0, 8175.0])
+    rows = {r["Feature"]: r for r in ft.piece_field_rows(pc, (0.5, 2.0), m, 1000.0, origin, np.array([0.0, 10.0, 0.0]))}
+    h1 = rows["H1+X"]
+    assert [h1[f"Design {a} (mm)"] for a in "XYZ"] == [2420.0, -560.0, 8475.0]
+    assert [h1[f"Target {a} (mm)"] for a in "XYZ"] == [2418.5, -560.0, 8475.0]   # 1.5 toward piece +X = left
+    assert rows["H2+X"]["Design Z (mm)"] == 8875.0 and rows["H2+X"]["Target Z (mm)"] == ""
+    assert rows["Top end (CL)"]["Target Z (mm)"] == ""                             # no length shot
+    assert rows["Bottom end (CL)"]["Target Z (mm)"] == 8177.0
+    nan_y = {r["Feature"]: r for r in ft.piece_field_rows(pc, (0.5, 2.0), m, 1000.0,
+                                                         np.array([2500.0, float("nan"), 8175.0]))}
+    assert nan_y["H1+X"]["Design Y (mm)"] == "" and nan_y["H1+X"]["Target X (mm)"] == 2418.5
 
 
 def test_assign_end_to_end(layout_dir: Path):
@@ -147,6 +170,12 @@ def test_assign_end_to_end(layout_dir: Path):
     assert all(r[tol_col] == "PASS" for r in placed)
     # Every joint is either checked OK or not checkable (a piece without a length shot at that end); none overlap.
     assert all(r["Status"] in ("OK", "NOT CHECKED (no length shot)") for r in res["chain_rows"])
+    # Field sheets: coordinates from the slot origin; UPPER tier bottom at EL 103.000 -> Z 3000 above the datum.
+    fs = ft.build_field_sheets(cfg, res, out)
+    upper_right = [r for r in fs["rows"] if r["Position"] == "S1 Right US T2" and r["Feature"].startswith("H")]
+    assert upper_right and all(r["Design X (mm)"] == 1500.0 - r["Piece design X (mm)"] for r in upper_right)
+    assert all(r["Design Z (mm)"] == 3000.0 + r["Piece design Y (mm)"] for r in upper_right)
+    assert all(r["Design Y (mm)"] == -400.0 for r in upper_right)
 
 
 def test_phase3_postpour_swap_and_rework(tmp_path: Path):

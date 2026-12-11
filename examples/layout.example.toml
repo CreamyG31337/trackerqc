@@ -33,7 +33,8 @@ design_label = "46 mm hole"
 origin_offset_x_mm = 0.0
 origin_offset_y_mm = 0.0
 origin_offset_z_mm = 0.0
-origin_note = "slot centre at the sill"
+origin_note = "slot centre at the sill, EL 100.000"
+datum_el_m = 100.0           # elevation of the origin: column Z = (tier el_bot - datum) x 1000
 
 # Piece axes in the slot frame (looking downstream: +X right, +Y downstream, +Z up).
 [axes]
@@ -104,6 +105,8 @@ priority = 1.0
 name = "US"
 axes = "US"
 connection_z_mm = 200.0
+# Design position of each tier's bottom end on the channel centreline, slot frame [X, Y] mm, per wall.
+origin_mm = { Left = [-1500.0, -400.0], Right = [1500.0, -400.0] }
 tiers = [
     { tier = 1, family = "LOWER", el_bot = 100.000, el_top = 103.000, hole_preset = "round_46" },
     { tier = 2, family = "UPPER", el_bot = 103.000, el_top = 105.000, hole_preset = "round_46" },

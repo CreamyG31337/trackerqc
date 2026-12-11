@@ -420,6 +420,40 @@ def load_surveyed_pieces(cfg: dict[str, Any], families: list[str] | None = None)
     return embeds.load_pieces(families)
 
 
+def _vec3(v: Any) -> np.ndarray | None:
+    if v is None:
+        return None
+    a = np.asarray([float(x) for x in v], dtype=float)
+    if a.shape != (3,):
+        raise ValueError(f"design position {v} needs 3 values [X, Y, Z] (nan = unknown)")
+    return a
+
+
+def _column_origin(cfg: dict[str, Any], col: dict[str, Any], wall: str, el_bot: float) -> np.ndarray | None:
+    """Slot-frame design position of a column tier's bottom end on the channel CL.
+
+    Column key `origin_mm = { <wall> = [X, Y] }` (mm, slot frame); Z comes from the tier's el_bot (m) less
+    [slot_frame] datum_el_m (the elevation of the slot origin).
+    """
+    spec = col.get("origin_mm", {}).get(wall)
+    if spec is None:
+        return None
+    datum = cfg.get("slot_frame", {}).get("datum_el_m")
+    z = float("nan") if datum is None else (float(el_bot) - float(datum)) * 1000.0
+    return np.array([float(spec[0]), float(spec[1]), z])
+
+
+def _standalone_origin(st: dict[str, Any], pos: str) -> np.ndarray | None:
+    """Standalone key `origin_mm = [X, Y, Z]`, or a table { "<text in the position name>" = [X, Y, Z] }."""
+    spec = st.get("origin_mm")
+    if isinstance(spec, dict):
+        hits = [v for k, v in spec.items() if k in pos]
+        if len(hits) > 1:
+            raise ValueError(f"position {pos!r} matches more than one origin_mm key")
+        return _vec3(hits[0]) if hits else None
+    return _vec3(spec)
+
+
 def expand_layout(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Expand slot_groups into concrete vertical columns and standalone positions."""
     columns = []
@@ -432,6 +466,7 @@ def expand_layout(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[
                     tiers = []
                     for t in col["tiers"]:
                         tiers.append({
+                            "origin": _column_origin(cfg, col, wall, t["el_bot"]),
                             "pos_id": f"{col_id} T{t['tier']}",
                             "slot": slot,
                             "wall": wall,
@@ -462,6 +497,7 @@ def expand_layout(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[
     for st in cfg.get("standalone", []):
         for idx, pos in enumerate(st["positions"]):
             standalones.append({
+                "origin": _standalone_origin(st, pos),
                 "pos_id": pos,
                 "axes_key": st.get("axes", ""),
                 "family": st["family"],
@@ -1101,18 +1137,29 @@ def _end_names(m: np.ndarray | None) -> tuple[str, str]:
     return names if pos else (names[1], names[0])
 
 
-def piece_field_rows(pc: dict[str, Any], shift: tuple[float, float], m: np.ndarray | None,
-                     length_mm: float) -> list[dict[str, Any]]:
-    """Target offset from design of every feature of an installed piece.
+def _num(v: float) -> float | str:
+    """Rounded number for a sheet cell; blank when not known (NaN)."""
+    return "" if v is None or not math.isfinite(v) else round(float(v), 1) + 0.0
 
-    Target = surveyed fabrication error + set shift, in the installed piece frame (a piece installed turned 180 deg
-    has its errors and stations reversed). Converted to the slot frame with `m`; the component along the piece's own
-    Z (face position, out from the wall) is not covered by this survey and is left blank.
+
+def piece_field_rows(pc: dict[str, Any], shift: tuple[float, float], m: np.ndarray | None,
+                     length_mm: float, origin: np.ndarray | None = None,
+                     ref_offset: np.ndarray | None = None) -> list[dict[str, Any]]:
+    """Design and target position of every feature of an installed piece.
+
+    Target = design + surveyed fabrication error + set shift, in the installed piece frame (a piece installed turned
+    180 deg has its errors and stations reversed). Converted to the slot frame with `m`; the component along the
+    piece's own Z (face position, out from the wall) is not covered by this survey: it stays at design.
+
+    `origin` = slot-frame design position (mm) of the installed station-0 end (bottom / left end) on the channel
+    centreline; NaN components are unknown and give blank cells. With it, every feature also gets slot coordinates
+    (Design / Target X Y Z), less `ref_offset` (position of the reporting origin in the slot frame).
     """
     raw = pc["raw"]
     flip = bool(pc.get("flipped"))
     tx, ty = shift
     rows: list[dict[str, Any]] = []
+    ref = np.zeros(3) if ref_offset is None else np.asarray(ref_offset, dtype=float)
 
     def add(feature: str, station: float, off: tuple[float, float] | None, note: str = "",
             design_x: float = 0.0) -> None:
@@ -1124,18 +1171,29 @@ def piece_field_rows(pc: dict[str, Any], shift: tuple[float, float], m: np.ndarr
         # Piece frame (as in the shop survey and QC report): 0,0 = design position of the drawing 0 end on the
         # channel centreline, +Y toward the far end, +X toward the +X hole row. Target = design + offset.
         off_dwg = None if off is None else ((-off[0], -off[1]) if flip else off)
-        r["Design X (mm)"] = round(design_x, 1) + 0.0
-        r["Design Y (mm)"] = round(dwg_y, 1) + 0.0
-        r["Target X (mm)"] = "" if off_dwg is None else round(design_x + off_dwg[0], 1) + 0.0
-        r["Target Y (mm)"] = "" if off_dwg is None else round(dwg_y + off_dwg[1], 1) + 0.0
+        r["Piece design X (mm)"] = round(design_x, 1) + 0.0
+        r["Piece design Y (mm)"] = round(dwg_y, 1) + 0.0
+        r["Piece target X (mm)"] = "" if off_dwg is None else round(design_x + off_dwg[0], 1) + 0.0
+        r["Piece target Y (mm)"] = "" if off_dwg is None else round(dwg_y + off_dwg[1], 1) + 0.0
+        face_axis = None if m is None else int(np.argmax(np.abs(m[:, 2])))   # slot axis along the piece's Z
         if off is None or m is None:
             for c in SLOT_COLS:
                 r[c] = ""
         else:
             v = m @ np.array([off[0], off[1], 0.0])
-            face_axis = int(np.argmax(np.abs(m[:, 2])))   # slot axis along the piece's Z: not covered
             for i, c in enumerate(SLOT_COLS):
                 r[c] = "face" if i == face_axis else round(float(v[i]), 1) + 0.0
+        # Slot frame coordinates from the reporting origin (sill centre unless offset).
+        des = tgt = None
+        if m is not None and origin is not None:
+            x_inst = -design_x if flip else design_x
+            des = np.asarray(origin, dtype=float) + m @ np.array([x_inst, station, 0.0]) - ref
+            if off is not None:
+                tgt = des + m @ np.array([off[0], off[1], 0.0])
+        for i, a in enumerate("XYZ"):
+            r[f"Design {a} (mm)"] = "" if des is None else _num(des[i])
+            r[f"Target {a} (mm)"] = "" if tgt is None else _num(tgt[i])
+        r["_face_axis"] = face_axis
         r["Note"] = note
         rows.append(r)
 
@@ -1199,14 +1257,22 @@ def build_field_sheets(cfg: dict[str, Any], p2: dict[str, Any], out_dir: Path) -
     blocks: list[dict[str, Any]] = []      # one per page: {"title", "tables": [...]}
     xrows: list[dict[str, Any]] = []
 
+    ref = np.array([float(frame.get(f"origin_offset_{a}_mm", 0.0)) for a in "xyz"])
+
     def piece_table(pos_id: str, fam: str, pc: dict[str, Any] | None, shift: tuple[float, float],
-                    set_max: float, m: np.ndarray | None, extra_flags: list[str]) -> dict[str, Any]:
+                    set_max: float, m: np.ndarray | None, extra_flags: list[str],
+                    origin: np.ndarray | None = None) -> dict[str, Any]:
         L = float(pools[fam]["length_mm"])
         if pc is None:
             return {"pos": pos_id, "head": f"{fam}: piece not yet surveyed", "rows": [], "flags": []}
         flags = list(extra_flags)
         if m is None:
             flags.append("directions not set: piece frame only")
+        elif origin is None:
+            flags.append("design position not set: no coordinates")
+        elif not np.all(np.isfinite(origin)):
+            missing = "/".join(a for a, v in zip("XYZ", origin) if not math.isfinite(v))
+            flags.append(f"design {missing} not set: blank")
         uncertain = pools[fam].get("x_sign_unconfirmed", [])
         if any(pc["piece"].endswith(f"-{u}") or pc["piece"] == u for u in uncertain):
             flags.append(pools[fam].get("x_sign_note", labels(cfg)["x_sign_note"]))
@@ -1216,17 +1282,22 @@ def build_field_sheets(cfg: dict[str, Any], p2: dict[str, Any], out_dir: Path) -
             flags.append("installed turned 180 deg: drawing 0 end (H1) at the "
                          + (_end_names(m)[1].split()[0].lower() if m is not None else "far") + " end; "
                          "piece X / Y in the installed direction")
-        rows = piece_field_rows(pc, shift, m, L)
-        origin_row = next((r for r in rows if "end" in r["Feature"].lower() and r["Design Y (mm)"] == 0), None)
-        if origin_row is None or origin_row["Target X (mm)"] == "":
-            o_txt = "steel 0,0: no length shot at the 0 end"
+        rows = piece_field_rows(pc, shift, m, L, origin, ref)
+        o_row = next((r for r in rows if "end" in r["Feature"].lower() and r["Piece design Y (mm)"] == 0), None)
+        if o_row is None or o_row["Piece target X (mm)"] == "":
+            o_txt = "drawing 0 end: no length shot"
+        elif o_row["Target X (mm)"] == "" and o_row["Target Y (mm)"] == "" and o_row["Target Z (mm)"] == "":
+            o_txt = (f"drawing 0 end target (piece frame): X {o_row['Piece target X (mm)']:+.1f}, "
+                     f"Y {o_row['Piece target Y (mm)']:+.1f}")
         else:
-            o_txt = f"steel 0,0 target: X {origin_row['Target X (mm)']:+.1f}, Y {origin_row['Target Y (mm)']:+.1f}"
+            o_txt = "drawing 0 end target: " + ", ".join(
+                f"{a} {o_row[f'Target {a} (mm)']:+.1f}" for a in "XYZ" if o_row[f"Target {a} (mm)"] != "")
         head = (f"{pc['piece']}  ({fam}, L {L:.0f})   {o_txt}   [{_piece_axes_words(m, bool(pc.get('flipped')))}]   "
                 f"set shift: {_shift_words(m, *shift)}   "
                 f"worst anchor after shift {set_max:.2f} mm{' (over 3.0)' if set_max > 3.0 + 1e-9 else ''}")
         for r in rows:
-            xrows.append({"Position": pos_id, "Piece": pc["piece"], "Family": fam, **r,
+            xrows.append({"Position": pos_id, "Piece": pc["piece"], "Family": fam,
+                          **{k: v for k, v in r.items() if not k.startswith("_")},
                           "Flags": "; ".join(flags)})
         return {"pos": pos_id, "head": head, "rows": rows, "flags": flags}
 
@@ -1239,7 +1310,7 @@ def build_field_sheets(cfg: dict[str, Any], p2: dict[str, Any], out_dir: Path) -
             tr = sol["tiers"][k]
             flags = ["ASSUMED position"] if col.get("assumption") else []
             tables.append(piece_table(t["pos_id"], t["family"], pc, (tr["dx"], tr["dy"]),
-                                      tr["set_max"], m, flags))
+                                      tr["set_max"], m, flags, t.get("origin")))
         blocks.append({"title": f"{col['col_id']}   (wall: {col['wall']}, looking downstream)", "tables": tables})
 
     by_slot: dict[str, list[dict[str, Any]]] = {}
@@ -1249,13 +1320,14 @@ def build_field_sheets(cfg: dict[str, Any], p2: dict[str, Any], out_dir: Path) -
         shift = (pc["opt_dx"], pc["opt_dy"]) if pc else (0.0, 0.0)
         set_max = pc["minimax_err"] if pc else float("nan")
         by_slot.setdefault(st["pos_id"].split()[0], []).append(
-            piece_table(st["pos_id"], st["family"], pc, shift, set_max, m, []))
+            piece_table(st["pos_id"], st["family"], pc, shift, set_max, m, [], st.get("origin")))
     for slot, tables in by_slot.items():
         blocks.append({"title": f"{slot}   sill and lintel", "tables": tables})
 
     xlsx_path = out_dir / "field_setout_offsets.xlsx"
     write_xlsx(xlsx_path, sheets={
-        "Field Offsets": _sheet_spec(xrows, "Target offset of each feature from its design position, looking downstream"),
+        "Field Offsets": _sheet_spec(xrows, "Design and target coordinates of each feature (slot frame from the origin, "
+                                            "and piece frame), and target offset from design, looking downstream"),
     })
     pdf_path = out_dir / "field_setout_offsets.pdf"
     _write_field_pdf(cfg, frame, blocks, pdf_path)
@@ -1263,24 +1335,29 @@ def build_field_sheets(cfg: dict[str, Any], p2: dict[str, Any], out_dir: Path) -
 
 
 def _write_field_pdf(cfg: dict[str, Any], frame: dict[str, Any], blocks: list[dict[str, Any]], pdf_path: Path) -> None:
-    head_cols = ["Feature", "Design\nX", "Design\nY", "Target\nX", "Target\nY",
+    slot_head = ["Feature", "Target\nX\nRight+", "Target\nY\nD/S+", "Target\nZ\nUp+",
                  "Offset\nRight+\nLeft-", "Offset\nD/S+\nU/S-", "Offset\nUp+\nDown-", "Note"]
-    origin = (f"Origin: {frame.get('origin_note', 'slot frame origin')}; offset to {labels(cfg)['origin_offset_to']} "
-              f"X {frame.get('origin_offset_x_mm', 0.0):+.0f} / Y {frame.get('origin_offset_y_mm', 0.0):+.0f} / "
-              f"Z {frame.get('origin_offset_z_mm', 0.0):+.0f} mm (not used by offsets)")
+    piece_head = ["Feature", "Piece\ntarget\nX", "Piece\ntarget\nY", "",
+                  "Offset\nRight+\nLeft-", "Offset\nD/S+\nU/S-", "Offset\nUp+\nDown-", "Note"]
+    off = [float(frame.get(f"origin_offset_{a}_mm", 0.0)) for a in "xyz"]
+    moved = any(abs(v) > 1e-9 for v in off)
+    origin = (f"Origin 0,0,0: {frame.get('origin_note', 'slot frame origin')}"
+              + (f", moved to the {labels(cfg)['origin_offset_to']} by X {off[0]:+.0f} / Y {off[1]:+.0f} / "
+                 f"Z {off[2]:+.0f} mm" if moved else "")
+              + ".  Each slot has its own origin (its own sill).")
     with PdfPages(pdf_path) as pdf:
         for b in blocks:
             fig = plt.figure(figsize=(17, 11), dpi=150)
-            fig.suptitle(f"{cfg['project']['name']}: 1st-stage embed field set-out offsets   |   {b['title']}",
+            fig.suptitle(f"{cfg['project']['name']}: 1st-stage embed field set-out   |   {b['title']}",
                          fontsize=12.5, fontweight="bold", y=0.975)
             fig.text(0.5, 0.950,
-                     "Piece frame (same as the shop survey / QC report): 0,0 = design position of the drawing 0 end (H1 "
-                     "end) on the channel centreline, +Y along the piece, +X toward the +X hole row. Target = where each "
-                     "feature should read when the piece is set right.",
+                     "Target X / Y / Z = where each feature should read on the tracker when the piece is set right "
+                     "(mm, looking downstream: +X right, +Y downstream, +Z up). Grey = out from the wall: not covered "
+                     "by this survey, design value.",
                      ha="center", fontsize=8.4, color="#333333")
             fig.text(0.5, 0.936,
-                     "Offset columns = target minus design, looking downstream (mm). Shot minus target = move still "
-                     "needed.  'face' = out from the wall: not covered by this survey, set to design.",
+                     "Offset columns = target minus design position (the set shift plus the piece's own fabrication "
+                     "error). Shot minus target = move still needed.",
                      ha="center", fontsize=8.0, color="#555555")
             fig.text(0.5, 0.922, origin, ha="center", fontsize=7.6, color="#777777")
             n = max(1, len(b["tables"]))
@@ -1295,17 +1372,28 @@ def _write_field_pdf(cfg: dict[str, Any], frame: dict[str, Any], blocks: list[di
                     y_flags = 0.888 - 0.0135 * (head_txt.count("\n") + 1) - 0.003
                     fig.text(x0, y_flags, textwrap.fill("Flags: " + "; ".join(tb["flags"]), width=int(w * 17 * 72 / 4.0)),
                              fontsize=7.4, va="top", color="#B02A37")
-                ax = fig.add_axes([x0, 0.03, w, 0.80])
+                ax = fig.add_axes([x0, 0.03, w, 0.785])
                 ax.axis("off")
                 if not tb["rows"]:
                     ax.text(0.5, 0.95, "Piece not yet surveyed", ha="center", va="top", fontsize=10, color="#777777")
                     continue
-                hdr = head_cols
-                cells = [[r["Feature"], r["Design X (mm)"], r["Design Y (mm)"], r["Target X (mm)"],
-                          r["Target Y (mm)"], r[SLOT_COLS[0]], r[SLOT_COLS[1]], r[SLOT_COLS[2]], r["Note"]]
-                         for r in tb["rows"]]
-                widths = ([0.15, 0.09, 0.10, 0.09, 0.10, 0.09, 0.09, 0.09, 0.20] if n <= 3 else
-                          [0.20, 0.09, 0.11, 0.09, 0.11, 0.09, 0.09, 0.09, 0.13])
+                has_slot = any(r[f"Design {a} (mm)"] != "" for r in tb["rows"] for a in "XYZ")
+                hdr = slot_head if has_slot else piece_head
+                tcols = (["Target X (mm)", "Target Y (mm)", "Target Z (mm)"] if has_slot else
+                         ["Piece target X (mm)", "Piece target Y (mm)", None])
+                cells, grey = [], []
+                for r in tb["rows"]:
+                    vals = []
+                    for i, c in enumerate(tcols):
+                        v = "" if c is None else r[c]
+                        if has_slot and v == "" and r[f"Design {'XYZ'[i]} (mm)"] != "":
+                            # face: design value; otherwise not surveyed / no length shot: no target
+                            v = r[f"Design {'XYZ'[i]} (mm)"] if r["_face_axis"] == i else "-"
+                        vals.append(v if isinstance(v, str) else f"{v:.1f}")
+                    cells.append([r["Feature"], *vals, r[SLOT_COLS[0]], r[SLOT_COLS[1]], r[SLOT_COLS[2]], r["Note"]])
+                    grey.append(r["_face_axis"] if has_slot else None)
+                widths = ([0.14, 0.11, 0.11, 0.11, 0.09, 0.09, 0.09, 0.20] if n <= 3 else
+                          [0.19, 0.12, 0.12, 0.12, 0.09, 0.09, 0.09, 0.14])
                 tbl = ax.table(cellText=cells, colLabels=hdr, loc="upper center", cellLoc="center", colWidths=widths)
                 tbl.auto_set_font_size(False)
                 fs = 6.8 if len(cells) <= 34 else 6.2
@@ -1320,6 +1408,8 @@ def _write_field_pdf(cfg: dict[str, Any], frame: dict[str, Any], blocks: list[di
                         cell.set_facecolor("#EEF3E8")
                     elif ri % 2 == 0:
                         cell.set_facecolor("#F4F6FA")
+                    if ri > 0 and grey[ri - 1] is not None and ci == 1 + grey[ri - 1]:
+                        cell.set_text_props(color="#9A9A9A", fontstyle="italic")
             pdf.savefig(fig)
             plt.close(fig)
 
